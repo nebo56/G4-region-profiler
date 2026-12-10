@@ -2,12 +2,14 @@
 
 **Profile G-quadruplex (G4) propensity across any set of genomic regions:
 per-region scores and a per-nucleotide meta-profile around an anchor point
-(TSS, 3′UTR start, protein binding sites, ...), built on
-[G4Hunter](https://doi.org/10.1093/nar/gkw006).**
+(TSS, 3′UTR start, protein binding sites, ...). G4 prediction uses
+[G4mer](https://huggingface.co/Biociphers/g4mer) by default, with
+[G4Hunter](https://doi.org/10.1093/nar/gkw006) as an option.**
 
 Take a BED file of regions, extract strand-aware anchor points and flanks,
-run G4Hunter (Bedrat, Lacroix & Mergny, 2016) at one or more
-window/threshold settings, and summarise the predictions two ways:
+predict G4s with G4mer (sliding 70-nt windows, P(rG4) per window) or with
+G4Hunter (Bedrat, Lacroix & Mergny, 2016) at one or more window/threshold
+settings, and summarise the predictions two ways:
 
 - **per-region scores** (BED6+3): summed and maximum G4 score on the
   sense and antisense strand of every region — ready to join with gene
@@ -29,9 +31,10 @@ flanked BED
    │  bedtools getfasta -s -name         → sequences (see below)
    ▼
 FASTA
-   │  03_run_g4hunter.sh                 → G4Hunter, several W/S settings
+   │  03_run_g4mer.py   (default)        → G4mer, 70-nt windows
+   │  03_run_g4hunter.sh (optional)      → G4Hunter, several W/S settings
    ▼
-G4Hunter output (merged .txt)
+G4 calls (G4Hunter-style merged .txt)
    ├─ 04_g4hunter_to_bed.py              → per-region scores (BED6+3)
    ├─ 05_g4_metaprofile.py               → per-nucleotide anchor profile
    └─ 06_annotate_and_plot.R             → gene symbols + figures
@@ -44,8 +47,12 @@ step 3.
 ## Dependencies
 
 - Python ≥ 3.8 (pipeline scripts; standard library only)
-- Python 2.7 (required by G4Hunter itself)
-- [G4Hunter](https://github.com/AnneCambon/G4-hunter)
+- G4mer (default): `pip install torch transformers`, and access to the gated
+  model: accept the **non-commercial** licence at
+  <https://huggingface.co/Biociphers/g4mer>, then `hf auth login`
+  (or export `HF_TOKEN`)
+- G4Hunter (optional): Python 2.7 and
+  [G4Hunter](https://github.com/AnneCambon/G4-hunter)
 - [bedtools](https://bedtools.readthedocs.io)
 - R with `ggplot2` and `cowplot`
 
@@ -80,7 +87,25 @@ minus-strand regions (so positive G4Hunter scores always refer to the
 sense strand), and `-name` produces headers of the form
 `>NAME::chrom:start-end(strand)` that the downstream parsers rely on.
 
-### 3. Run G4Hunter
+### 3. Predict G4s with G4mer (default)
+
+```bash
+python3 scripts/03_run_g4mer.py mm10.genes-Start-flanked100.fa \
+    mm10.genes-Start-flanked100.g4mer.txt --threshold 0.5
+```
+
+Scores every 70-nt window (stride 1) of each sequence on the sense strand
+and, unless `--sense-only` is given, on the reverse complement. Overlapping
+windows with P(rG4) ≥ `--threshold` are merged into one block, written in the
+same layout as merged G4Hunter output: `Start End Sequence Length Score`, with
+Score = the block's highest P(rG4), positive for sense-strand and negative
+for antisense-strand G4s. Steps 4 and 5 therefore work unchanged; in their
+output, "score" means summed or maximum G4mer probability instead of G4Hunter
+score. G4mer is an RNA model trained on rG4-seq in HeLa cells, so the
+sense-strand calls are the ones to read for transcripts. `--dry-run` swaps the
+model for a G-run counter to test the plumbing offline.
+
+### 3b. Run G4Hunter (optional)
 
 ```bash
 ./scripts/03_run_g4hunter.sh mm10.genes-Start-flanked100.fa \
@@ -144,6 +169,12 @@ sum- and max-score distributions).
 
 ## Testing
 
+```bash
+# G4mer step without the model (G-run stub), then steps 4 and 5
+python3 scripts/03_run_g4mer.py example/example_regions.fa /tmp/g4mer.txt --dry-run
+python3 scripts/04_g4hunter_to_bed.py /tmp/g4mer.txt /tmp/g4mer.bed
+```
+
 A small mock G4Hunter output is provided:
 
 ```bash
@@ -151,9 +182,18 @@ python3 scripts/04_g4hunter_to_bed.py example/example_g4hunter_output.txt /tmp/o
 python3 scripts/05_g4_metaprofile.py example/example_g4hunter_output.txt /tmp/profile.tab --upstream 100
 ```
 
+## Example: multi-tool G4 tracks for IGV
+
+[`examples/hnrnph1/`](examples/hnrnph1/) predicts G4s across one genomic
+region (HNRNPH1, hg38) on both strands with G4mer, G4Hunter, pqsfinder, cGcC
+and, optionally, rG4detector, and writes bigWig/BED tracks, a consensus BED
+and an IGV session.
+
 ## Citation
 
-If you use this pipeline, please cite G4Hunter:
+If you use G4mer, please cite the G4mer publication (see the
+[model card](https://huggingface.co/Biociphers/g4mer)). If you use G4Hunter,
+please cite:
 
 Bedrat A, Lacroix L, Mergny J-L. *Re-evaluation of G-quadruplex
 propensity with G4Hunter.* Nucleic Acids Research 44(4):1746–1759
